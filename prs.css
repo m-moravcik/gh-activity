@@ -97,3 +97,9 @@
 .tp-d-labels { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .tp-d-label { padding: 0 6px; border: 1px solid var(--line-2); border-radius: var(--radius-pill); color: var(--fg-2); font-size: var(--text-xs); line-height: 16px; }
 .tp-d-note { color: var(--fg-3); font-size: var(--text-xs); }
+
+/* The groups editor under the list. */
+.tp-editor { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-2) var(--space-2) 0; }
+.tp-edit { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); margin: 0; padding: var(--space-3); border: 1px solid var(--line-1); border-radius: var(--radius-m); min-width: 0; }
+.tp-editor > button { align-self: flex-start; }
+.tp-edit-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }

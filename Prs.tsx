@@ -3,6 +3,8 @@ import { MicroLabel, StatusDot } from "@infinitary/ui";
 import type { PanelProps } from "@infinitary/contracts";
 import styles from "./prs.css";
 import { Detail, GroupDetail, type Place, when } from "./detail";
+import { GroupEditor } from "./GroupEditor";
+import { asGroups, type Group, GROUPS_KEY, rows } from "./groups";
 
 type State = "merged" | "open" | "draft" | "closed";
 type Pr = {
@@ -26,15 +28,13 @@ type Pr = {
 type Account = { login: string; readAt: string; incomplete: boolean }; // readAt "" when never read
 type Snapshot = { day: string; accounts: Account[]; prs: Pr[] };
 
-// Every repository is a group of its own.
-type Group = { id: string; label: string; main: string };
-
 const TONE: Record<State, "ok" | "ring" | "idle"> = { merged: "ok", open: "ring", draft: "ring", closed: "idle" };
 const STATE_WORD: Record<State, string> = { merged: "merged", open: "open", draft: "draft", closed: "closed" };
 const RANK: Record<State, number> = { open: 0, draft: 0, merged: 1, closed: 2 };
 
 const ROWS = 8;
 const STALE_MS = 15 * 60 * 1000;
+export const TODAY_EVERY_MS = 5 * 60 * 1000;
 
 function asSnapshot(v: unknown): Snapshot | null {
   const s = v as Snapshot | null;
@@ -77,11 +77,17 @@ function age(ms: number) {
 /** What the panel's folded header says about today's pull requests. */
 export type PrCounts = { merged: number; open: number; caveat: string | null; unread: boolean };
 
-type Props = Pick<PanelProps, "store" | "invoke"> & { collapsed: boolean; onCounts: (counts: PrCounts) => void };
+type Props = Pick<PanelProps, "store"> & {
+  invoke: (name: string, input?: unknown) => Promise<unknown>;
+  collapsed: boolean;
+  onCounts: (counts: PrCounts) => void;
+};
 
 /** Today's pull requests by repository, under the year. A repository with nothing merged and nothing open has no row. */
 export function Prs({ store, invoke, collapsed, onCounts }: Props) {
   const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [mine, setMine] = useState<Group[]>([]);
+  const [editing, setEditing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [all, setAll] = useState<Record<string, boolean>>({});
   // The list and every group start collapsed, and fold back when the panel folds.
@@ -99,13 +105,18 @@ export function Prs({ store, invoke, collapsed, onCounts }: Props) {
   }, []);
 
   useEffect(() => {
-    const read = () =>
+    const read = () => {
       void store.get("snapshot").then((v) => setSnap(asSnapshot(v)));
+      void store.get(GROUPS_KEY).then((v) => setMine(asGroups(v)));
+    };
     read();
     return store.subscribe(read);
   }, [store]);
   useEffect(() => {
-    void Promise.resolve(invoke("refreshToday", {})).catch(() => undefined);
+    const read = () => void Promise.resolve(invoke("refreshToday", {})).catch(() => undefined);
+    read();
+    const t = setInterval(read, TODAY_EVERY_MS);
+    return () => clearInterval(t);
   }, [invoke]);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 60000);
@@ -116,35 +127,30 @@ export function Prs({ store, invoke, collapsed, onCounts }: Props) {
       setListed(false);
       setAll({});
       setOpened({});
+      setEditing(false);
     }
   }, [collapsed]);
 
   // Yesterday's snapshot is not today's list: until the first read of the day lands, nothing.
   const today = snap && snap.day === localDay(new Date(now)) ? snap.prs : [];
   // Within a group the still open ones lead, then the merged, then the closed, each newest first.
-  // Every repository sorts by its pull request count that day, most first; ties by name. One with
-  // nothing merged and nothing open has no row until its first one.
+  // Groups and repositories sort by their pull request count that day, most first; ties by name.
+  // One with nothing merged and nothing open has no row until its first one.
   const groups = useMemo(() => {
-    const byId = new Map<string, Pr[]>();
-    for (const p of today) byId.set(p.repo, [...(byId.get(p.repo) ?? []), p]);
-    const others: Group[] = [...byId.keys()].map((repo) => ({ id: repo, label: repo.split("/")[1] ?? repo, main: repo }));
-    // Two repositories of one name keep their owners, so they stay apart.
-    for (const g of others) {
-      if (others.filter((o) => o.label === g.label).length > 1) g.label = g.id;
-    }
-    const list = others.map((g) => {
-      const items = (byId.get(g.id) ?? []).sort((a, b) => RANK[a.state] - RANK[b.state] || b.at.localeCompare(a.at));
-      return {
-        ...g,
-        prs: items,
-        merged: items.filter((p) => p.state === "merged").length,
-        open: items.filter((p) => p.state === "open" || p.state === "draft").length,
-      };
-    });
-    return list
+    const logins = (snap?.accounts ?? []).map((a) => a.login);
+    return rows(mine, today, logins)
+      .map((g) => {
+        const items = g.prs.sort((a, b) => RANK[a.state] - RANK[b.state] || b.at.localeCompare(a.at));
+        return {
+          ...g,
+          prs: items,
+          merged: items.filter((p) => p.state === "merged").length,
+          open: items.filter((p) => p.state === "open" || p.state === "draft").length,
+        };
+      })
       .filter((g) => g.merged + g.open > 0)
       .sort((a, b) => b.prs.length - a.prs.length || a.label.localeCompare(b.label));
-  }, [today]);
+  }, [today, mine, snap?.accounts]);
   // What the rows hold, so the folded header never counts a hidden one.
   const prs = useMemo(() => groups.flatMap((g) => g.prs), [groups]);
   const most = Math.max(1, ...groups.map((g) => g.merged));
@@ -179,7 +185,16 @@ export function Prs({ store, invoke, collapsed, onCounts }: Props) {
       </div>
     );
   }
-  if (!snap || prs.length === 0) return null;
+  // With groups of their own the section stays while a filter hides the whole day, so they can
+  // still be changed.
+  if (!snap || (prs.length === 0 && (mine.length === 0 || today.length === 0))) return null;
+
+  const save = (next: Group[]) => {
+    void store.set(GROUPS_KEY, next);
+    setMine(next);
+    setOpened({});
+    setEditing(false);
+  };
 
   const rest = (key: string, el: HTMLElement, delayMs: number) => {
     if (timer.current) clearTimeout(timer.current);
@@ -320,7 +335,8 @@ export function Prs({ store, invoke, collapsed, onCounts }: Props) {
               {tip && detail && (
                 <GroupDetail
                   label={g.label}
-                  repo={g.id}
+                  repo={g.group ? null : g.id}
+                  note={g.group?.onlyMine ? "Only your own and bots' PRs that you merged" : null}
                   prs={g.prs}
                   place={detail.place}
                   id={tipId}
@@ -340,6 +356,12 @@ export function Prs({ store, invoke, collapsed, onCounts }: Props) {
           </section>
         );
       })}
+      {listed && !editing && (
+        <button type="button" className="tp-pr tp-more" onClick={() => setEditing(true)}>
+          <span className="tp-pr-title">{mine.length > 0 ? "Edit groups" : "Group repositories"}</span>
+        </button>
+      )}
+      {listed && editing && <GroupEditor groups={mine} onSave={save} onCancel={() => setEditing(false)} />}
       {accounts.some((a) => a.incomplete) && <div className="tp-note">The list may be incomplete</div>}
       {late.map((a) => (
         <div className="tp-note" key={a.login}>

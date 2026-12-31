@@ -1,4 +1,4 @@
-// What server.ts keeps for each account and panel.tsx draws: contributions by local day.
+// What sync.ts keeps for each account and panel.tsx draws: contributions by local day.
 
 /** The store key holding the logins of the GitHub accounts connected to this panel. */
 export const ACCOUNTS_KEY = "accounts";

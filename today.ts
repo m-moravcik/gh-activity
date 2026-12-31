@@ -1,3 +1,4 @@
+import { asGroups, groupOf, GROUPS_KEY } from "./groups";
 import { githubLogins } from "./year";
 
 // Every pull request opened or merged today (local day) in the repositories of the owners
@@ -41,8 +42,7 @@ function firstJson(text: string): any {
   return null;
 }
 
-// One account's read. `ref` is its connection's own reference: with several GitHub accounts
-// connected the app refuses a call by the name "github", even from a panel tied to one.
+// One account's read, through `ref`, its connection's own reference.
 async function read(context: any, login: string, ref: string, path: string): Promise<Answer | null> {
   const answer = await context.integrations.call(ref, "read", { path });
   if (answer.refused) {
@@ -179,7 +179,8 @@ function toPr(item: any, account: string): Pr | null {
 
 // Search does not say who merged a pull request or how big it is, so each one is read once
 // from the pull request itself and kept until it changes (its updated_at moves). That is the
-// row's detail and may wait for the next run.
+// row's detail and may wait for the next run. Who merged may not wait in a group that keeps
+// only what the person merged.
 const DETAILS_VERSION = 1;
 type Detail = { updatedAt: string; mergedBy: string; additions: number; deletions: number; changedFiles: number };
 type Details = { version: number; day: string; by: Record<string, Detail> };
@@ -189,9 +190,12 @@ async function fillDetails(context: any, login: string, read: Read, prs: Pr[], d
   const kept = (await context.db.get(key)) as Details | null;
   const fresh = kept && kept.version === DETAILS_VERSION && kept.day === day && kept.by;
   const by: Record<string, Detail> = fresh ? { ...kept.by } : {};
+  const groups = asGroups(await context.db.get(GROUPS_KEY));
+  const required = (pr: Pr) => pr.state === "merged" && groupOf(groups, pr.repo)?.onlyMine === true;
   let looked = 0;
   let stopped = false;
-  for (const pr of prs) {
+  // Required ones first, so a failure later leaves only details missing.
+  for (const pr of [...prs.filter(required), ...prs.filter((pr) => !required(pr))]) {
     let detail = by[pr.url];
     if ((!detail || detail.updatedAt !== pr.updatedAt) && !stopped) {
       const answer = await read(`/repos/${pr.repo}/pulls/${pr.number}`);
@@ -263,9 +267,8 @@ type Account = { login: string; readAt: string; incomplete: boolean }; // readAt
 type Snapshot = { day: string; accounts: Account[]; prs: Pr[] };
 
 // An account that could not be read keeps what it had today, with the time it was read, and
-// the others go on. The snapshot is written even when nothing was read: the app lets a folded
-// panel's page go while the window rests and brings it back when its store changes, so
-// without a write the folded header would keep showing old counts as if they were fresh.
+// the others go on. The snapshot is written even when nothing was read, so a folded header
+// does not go on showing old counts as if they were fresh.
 async function readAll(context: any): Promise<void> {
   const now = new Date();
   const day = localDay(now);
@@ -299,25 +302,26 @@ async function readAll(context: any): Promise<void> {
   context.log(`snapshot: ${prs.length} pull requests today (${said.join(", ")})`);
 }
 
-const EVERY_MS = 5 * 60 * 1000;
+// A read begun this recently is kept: a little under the page's five minutes, so its own timer
+// never skips a turn.
+const FRESH_MS = 4 * 60 * 1000;
+const TRIED_KEY = "todayTried";
 
-// The timer and a page that just opened may ask at once; they share one read.
+// Two asks while one read runs share it.
 let running: Promise<void> | null = null;
-let ended = { at: 0, day: "" };
-function refresh(context: any): Promise<void> {
-  running ??= readAll(context).finally(() => {
+
+/** A page asks as it opens and every five minutes after. The app ends a folded panel's page and
+ *  opens it again after a write here, so when the last read began is kept in the store: a time
+ *  held by the page would be forgotten, and each new page would read GitHub again. */
+export async function refreshToday(context: any): Promise<void> {
+  running ??= (async () => {
+    const now = new Date();
+    const tried = (await context.db.get(TRIED_KEY)) as { at: number; day: string } | null;
+    if (tried && now.getTime() - tried.at < FRESH_MS && tried.day === localDay(now)) return;
+    await context.db.set(TRIED_KEY, { at: now.getTime(), day: localDay(now) });
+    await readAll(context);
+  })().finally(() => {
     running = null;
-    ended = { at: Date.now(), day: localDay(new Date()) };
   });
   return running;
 }
-
-/** A page asks as it opens, and the app opens a folded panel's page again after every write
- *  here. So a page starts a read only when the timer's last one is overdue or from another
- *  day; otherwise each read would open the page that starts the next one, without end. */
-export async function refreshToday(context: any): Promise<void> {
-  const now = new Date();
-  if (now.getTime() - ended.at < EVERY_MS && ended.day === localDay(now)) return;
-  await refresh(context);
-}
-

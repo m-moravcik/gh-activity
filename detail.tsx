@@ -19,12 +19,12 @@ export type PrDetail = {
   at?: string;
 };
 
-const ZONE = "Europe/Bratislava";
-const dayOf = new Intl.DateTimeFormat("sv-SE", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
-const timeOf = new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, hour: "numeric", minute: "2-digit" });
-const dateOf = new Intl.DateTimeFormat("en-US", { timeZone: ZONE, month: "short", day: "numeric" });
+// Times are in the reader's own zone, as the panel's days are.
+const dayOf = new Intl.DateTimeFormat("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit" });
+const timeOf = new Intl.DateTimeFormat("en-GB", { hour: "numeric", minute: "2-digit" });
+const dateOf = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
-// "14:32" today, "Dec 19 09:10" on another day, both in Bratislava time.
+// "14:32" today, "Dec 19 09:10" on another day.
 export function when(iso: string): string {
   const d = new Date(iso);
   if (!iso || Number.isNaN(d.getTime())) return "";
@@ -164,6 +164,7 @@ function counted(names: string[]): string {
 export function GroupDetail({
   label,
   repo,
+  note,
   prs,
   place,
   id,
@@ -172,6 +173,7 @@ export function GroupDetail({
   /** The one repository the group is, or null for a group of several. */
   repo: string | null;
   /** A line on what the group leaves out, or null. */
+  note: string | null;
   prs: PrDetail[];
   place: Place;
   id: string;
@@ -223,6 +225,7 @@ export function GroupDetail({
       <div className="tp-d-title">{label}</div>
       {repo && <div className="tp-d-repo">{repo}</div>}
       <Facts facts={facts} />
+      {note && <div className="tp-d-note">{note}</div>}
     </Tip>
   );
 }

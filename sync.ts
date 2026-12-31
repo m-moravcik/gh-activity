@@ -16,7 +16,7 @@ const REFUSED_MS = 65_000;
 const PART_DAYS = 14;
 // Work merged today can carry an older date, so once a day the last two weeks are read again.
 const DEEP_DAYS = 14;
-// A page asks as it opens; a read this recent is kept and not asked again.
+// A page asks as it opens and every ten minutes after; a read this recent is kept.
 const FRESH_MS = 9 * 60 * 1000;
 
 const KINDS = [
@@ -149,7 +149,7 @@ async function readAll(context: any): Promise<void> {
   );
 }
 
-// The timer and a page that just opened may ask at once; they share one read.
+// Two asks while one read runs share it.
 let running: Promise<void> | null = null;
 function refresh(context: any): Promise<void> {
   running ??= readAll(context).finally(() => {

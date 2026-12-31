@@ -2,7 +2,7 @@
   "api": 2,
   "name": "m-moravcik",
   "title": "GitHub activity",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "placement": {
     "x": "left",
     "y": "top"
@@ -14,7 +14,7 @@
       "actions": [
         "read"
       ],
-      "why": "Counts the contributions of each connected GitHub account over the last year and reads today's pull requests in the repositories those accounts can see."
+      "why": "Counts the contributions of one connected GitHub account over the last year and reads today's pull requests in the repositories it can see."
     }
   ]
 }

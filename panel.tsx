@@ -7,11 +7,11 @@ import { ACCOUNTS_KEY, addDays, asYear, dayOf, firstDay, midnight, newYear, week
 
 const QUARTERS = ["01", "04", "07", "10"]; // the months named above the grid
 const STALE_MS = 60 * 60 * 1000;
+const YEAR_EVERY_MS = 10 * 60 * 1000;
 
 const number = (n: number) => n.toLocaleString("en-US");
 const words = (day: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", options).format(midnight(day));
 const dayWords = (day: string) => words(day, { weekday: "short", month: "short", day: "numeric" });
-const shortName = (login: string) => login.replace(/-sk$/, "");
 // The phone draws a panel with its text enlarged and no side padding; it alone sets this factor.
 const onPhone = () => Number(getComputedStyle(document.documentElement).getPropertyValue("--inf-text-scale")) > 0;
 
@@ -75,6 +75,8 @@ export default function Panel({ store, rail, integrations }: PanelProps) {
   }, [store, integrations]);
   const [years, setYears] = useState<Record<string, Year | null> | null>(null);
   const [logins, setLogins] = useState<string[]>([]);
+  // True once a read found no account the panel may reach, which is not "not read yet".
+  const [noAccount, setNoAccount] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   // The day the pointer or the arrow keys rest on, or the year from its number.
   const [hovered, setHovered] = useState<number | "year" | null>(null);
@@ -87,13 +89,17 @@ export default function Panel({ store, rail, integrations }: PanelProps) {
         const names = Array.isArray(value) ? value.filter((n): n is string => typeof n === "string") : [];
         const all = await Promise.all(names.map(async (login) => [login, asYear(await store.get(yearKey(login)))] as const));
         setLogins(names);
+        setNoAccount(Array.isArray(value) && names.length === 0);
         setYears(Object.fromEntries(all));
       });
     read();
     return store.subscribe(read);
   }, [store]);
   useEffect(() => {
-    void Promise.resolve(invoke("refresh", {})).catch(() => undefined);
+    const read = () => void Promise.resolve(invoke("refresh", {})).catch(() => undefined);
+    read();
+    const t = setInterval(read, YEAR_EVERY_MS);
+    return () => clearInterval(t);
   }, [invoke]);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 60000);
@@ -131,8 +137,9 @@ export default function Panel({ store, rail, integrations }: PanelProps) {
       ...(open ? [{ text: `${open} open` }] : []),
       ...(all.today === null ? [] : [{ text: `${number(all.today)} contributions today` }, { text: `${number(all.week)} this week` }]),
     ];
+    if (noAccount) return void rail.summarize([{ text: "no GitHub account" }]);
     rail.summarize(parts.length > 0 ? parts.slice(0, 4) : null);
-  }, [rail, all.today, all.week, caveat, prsOld, merged, open, prsUnread]);
+  }, [rail, all.today, all.week, caveat, prsOld, merged, open, prsUnread, noAccount]);
 
   const pointed = hovered ?? focused;
   const at = typeof pointed === "number" ? days[pointed] : undefined;
@@ -148,7 +155,7 @@ export default function Panel({ store, rail, integrations }: PanelProps) {
           const kept = years?.[login];
           const own = !kept?.from ? null : at ? kept.days[at.day] ?? 0
             : days.reduce((n, d) => n + (d.count === null ? 0 : kept.days[d.day] ?? 0), 0);
-          return { name: shortName(login), value: own === null ? "–" : number(own), none: !own };
+          return { name: login, value: own === null ? "–" : number(own), none: !own };
         })
       : [
           { name: "Today", value: all.today === null ? "–" : number(all.today), none: !all.today },
@@ -171,6 +178,20 @@ export default function Panel({ store, rail, integrations }: PanelProps) {
     setHovered(null);
     setFocused((f) => Math.max(0, Math.min(days.length - 1, (f ?? days.length - 1) + step)));
   };
+
+  const prList = <Prs store={store} invoke={invoke} collapsed={rail?.collapsed === true} onCounts={setPrs} />;
+  if (noAccount) {
+    return (
+      <div className="ga" data-phone={onPhone() || undefined}>
+        <style>{styles}</style>
+        <div className="ga-note">
+          No GitHub account to read. This panel reads one, connected in Settings → Integrations. With two or more
+          connected, the app gives an added panel none of them.
+        </div>
+        {prList}
+      </div>
+    );
+  }
 
   return (
     <div className="ga" data-phone={onPhone() || undefined}>
@@ -235,7 +256,7 @@ export default function Panel({ store, rail, integrations }: PanelProps) {
         ))}
       </div>
       {notes.length > 0 && <div className="ga-note">{notes.join(" · ")}</div>}
-      <Prs store={store} invoke={invoke} collapsed={rail?.collapsed === true} onCounts={setPrs} />
+      {prList}
     </div>
   );
 }
